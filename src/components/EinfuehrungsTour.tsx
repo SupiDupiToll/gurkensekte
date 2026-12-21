@@ -376,7 +376,7 @@ export function EinfuehrungsTour({
           </h2>
           <p className="mt-1 text-sm leading-relaxed text-[#a3ad9a]">
             {dailyAvailable ? (
-              <>Erst kurz das Captcha lösen, dann auf „Abholen“ tippen.</>
+              <>Auf „Abholen“ tippen, dann im Popup kurz das Captcha lösen.</>
             ) : (
               <>Unten im Popup wartet die Rangliste. 🏆</>
             )}

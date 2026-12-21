@@ -1,41 +1,76 @@
 "use client";
 
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { X } from "@phosphor-icons/react";
+
+let naechstePopupId = 0;
+const popupStapel: { id: number; zIndex: number }[] = [];
+let urspruenglichesOverflow: string | null = null;
 
 /**
  * Geteiltes Popup für den Mitgliederbereich: abgedunkelter Hintergrund,
  * zentrierte Karte (mobil als Bottom-Sheet), Schließen per X, Escape oder
  * Klick auf den Hintergrund. Der Chat hat sein eigenes Vollbild-Overlay,
  * Casino/Duell/GurkenMail sind eigene Seiten – alles andere öffnet hier.
+ *
+ * Wird per Portal in den Body gehangen, damit auch ein Popup über einem
+ * offenen Popup (z. B. Captcha über Punkte) korrekt überlagert. Escape
+ * schließt immer nur das oberste Popup.
  */
 export function Popup({
   titel,
   icon,
   onClose,
+  zIndex = 50,
   children,
 }: {
   titel: string;
   icon?: ReactNode;
   onClose: () => void;
+  zIndex?: number;
   children: ReactNode;
 }) {
+  const [id] = useState(() => ++naechstePopupId);
+  const onCloseRef = useRef(onClose);
   useEffect(() => {
+    onCloseRef.current = onClose;
+  });
+
+  useEffect(() => {
+    const eintrag = { id, zIndex };
+    popupStapel.push(eintrag);
+    popupStapel.sort((a, b) => a.zIndex - b.zIndex);
+    if (popupStapel.length === 1) {
+      urspruenglichesOverflow = document.body.style.overflow;
+      document.body.style.overflow = "hidden";
+    }
+
     function esc(e: KeyboardEvent) {
-      if (e.key === "Escape") onClose();
+      if (e.key !== "Escape") return;
+      const oberstes = popupStapel[popupStapel.length - 1];
+      if (!oberstes || oberstes.id !== id) return;
+      onCloseRef.current();
     }
     document.addEventListener("keydown", esc);
-    const vorher = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+
     return () => {
       document.removeEventListener("keydown", esc);
-      document.body.style.overflow = vorher;
+      const index = popupStapel.indexOf(eintrag);
+      if (index >= 0) popupStapel.splice(index, 1);
+      if (popupStapel.length === 0 && urspruenglichesOverflow !== null) {
+        document.body.style.overflow = urspruenglichesOverflow;
+        urspruenglichesOverflow = null;
+      }
     };
-  }, [onClose]);
+  }, [id, zIndex]);
 
-  return (
+  if (typeof document === "undefined") return null;
+
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center p-4 sm:items-center sm:p-6"
+      className="fixed inset-0 flex items-end justify-center p-4 sm:items-center sm:p-6"
+      style={{ zIndex }}
       role="dialog"
       aria-modal="true"
       aria-label={titel}
@@ -65,6 +100,7 @@ export function Popup({
         </div>
         <div className="overflow-y-auto px-5 py-5 md:px-6 md:py-6">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
