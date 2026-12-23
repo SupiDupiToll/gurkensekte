@@ -223,22 +223,11 @@ function VerlosungsBanner() {
 
 const GLAS_MEILENSTEINE = [100, 250, 500, 1000];
 
-/** Mein Glas: Meilensteine + gesammelte Zitate (Sunk Cost zum Wiederkommen). */
-function MeinGlas({
-  sammlung,
-  punkteGesamt,
-}: {
-  sammlung: string[];
-  punkteGesamt: number;
-}) {
+/** Mein Glas: Meilensteine auf dem Weg zur echten Gurke. */
+function MeinGlas({ punkteGesamt }: { punkteGesamt: number }) {
   return (
     <div className="mt-3 rounded-2xl border border-white/[0.08] bg-white/[0.02] p-5">
-      <div className="flex items-baseline justify-between gap-2">
-        <h3 className="text-sm font-semibold text-[#ede8d6]">Mein Glas</h3>
-        <span className="tabular text-[11px] font-semibold text-[#6b7565]">
-          {sammlung.length}/10 Zitate
-        </span>
-      </div>
+      <h3 className="text-sm font-semibold text-[#ede8d6]">Mein Glas</h3>
       <div className="mt-2 flex flex-wrap gap-1.5">
         {GLAS_MEILENSTEINE.map((m) => {
           const erreicht = punkteGesamt >= m;
@@ -257,22 +246,6 @@ function MeinGlas({
           );
         })}
       </div>
-      {sammlung.length === 0 ? (
-        <p className="mt-3 text-[13px] leading-relaxed text-[#6b7565]">
-          Noch leer. Generiere dein erstes Zitat, es landet hier im Glas.
-        </p>
-      ) : (
-        <ul className="mt-3 space-y-1.5">
-          {sammlung.map((zitat, i) => (
-            <li
-              key={`${i}-${zitat.slice(0, 12)}`}
-              className="rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2 text-[13px] italic leading-relaxed text-[#cfc8b0]"
-            >
-              „{zitat}“
-            </li>
-          ))}
-        </ul>
-      )}
     </div>
   );
 }
@@ -293,17 +266,20 @@ function PunkteInhalt({ code = null }: { code?: string | null } = {}) {
     comebackMoeglich,
     freezeVerfuegbar,
     letzterExtra,
-    sammlung,
   } = usePunkte();
+  const captchaAktiv = captchaKonfiguriert();
   const [claimingDaily, setClaimingDaily] = useState(false);
   const [claimingRedeem, setClaimingRedeem] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
-  const [captchaToken, setCaptchaToken] = useState<CaptchaLoesung | null>(null);
-  const [captchaPflicht, setCaptchaPflicht] = useState(captchaKonfiguriert());
-  const [captchaHinweis, setCaptchaHinweis] = useState<string | null>(
-    captchaKonfiguriert() ? "Bitte löse kurz das Captcha für Punkte-Aktionen." : null,
+  const [dailyPopupOpen, setDailyPopupOpen] = useState(false);
+  const [dailyCaptchaReset, setDailyCaptchaReset] = useState(0);
+  const [dailyHinweis, setDailyHinweis] = useState<string | null>(null);
+  const [redeemCaptchaToken, setRedeemCaptchaToken] =
+    useState<CaptchaLoesung | null>(null);
+  const [redeemCaptchaReset, setRedeemCaptchaReset] = useState(0);
+  const [redeemCaptchaHinweis, setRedeemCaptchaHinweis] = useState<string | null>(
+    null,
   );
-  const [captchaReset, setCaptchaReset] = useState(0);
   const [showAdresse, setShowAdresse] = useState(false);
   const [adresseFehler, setAdresseFehler] = useState<string | null>(null);
   const [bestellt, setBestellt] = useState(false);
@@ -315,32 +291,55 @@ function PunkteInhalt({ code = null }: { code?: string | null } = {}) {
     land: "",
   });
 
-  function captchaFehlt() {
-    setCaptchaPflicht(true);
-    setCaptchaToken(null);
-    setCaptchaReset((n) => n + 1);
-    setCaptchaHinweis("Bitte zuerst das Captcha lösen, dann gibt es Punkte.");
-  }
-
-  async function handleDaily() {
-    if (captchaPflicht && !captchaToken) {
-      captchaFehlt();
-      return;
-    }
+  async function holeDaily(token: CaptchaLoesung | null) {
+    if (claimingDaily) return;
     setClaimingDaily(true);
-    const result = await claim("daily", captchaPayload(captchaToken));
+    const result = await claim("daily", captchaPayload(token));
     if (result?.ok) {
       await refresh();
-      setCaptchaPflicht(false);
-      setCaptchaHinweis(null);
-    } else if (result && !result.ok && result.requiresTurnstile) {
-      captchaFehlt();
+      setDailyPopupOpen(false);
+      setDailyHinweis(null);
+      setClaimingDaily(false);
+      return;
+    }
+    // Fehlversuch: Token ist verbraucht – Widget für einen neuen Versuch zurücksetzen.
+    setDailyCaptchaReset((n) => n + 1);
+    if (result) {
+      setDailyHinweis(result.error);
+      if (result.requiresTurnstile) {
+        setDailyPopupOpen(true);
+      } else {
+        await refresh();
+      }
+    } else {
+      setDailyHinweis("Abholen hat nicht geklappt. Bitte versuch es erneut.");
     }
     setClaimingDaily(false);
   }
 
+  function handleDaily() {
+    if (!dailyAvailable || claimingDaily) return;
+    // Ohne Captcha-Konfiguration (nur Dev) direkt abholen, sonst Captcha-Popup.
+    if (!captchaAktiv) {
+      void holeDaily(null);
+      return;
+    }
+    setDailyHinweis(null);
+    setDailyCaptchaReset((n) => n + 1);
+    setDailyPopupOpen(true);
+  }
+
+  function dailyPopupSchliessen() {
+    if (claimingDaily) return;
+    setDailyPopupOpen(false);
+    setDailyHinweis(null);
+  }
+
   function starteBestellung() {
     setAdresseFehler(null);
+    setRedeemCaptchaToken(null);
+    setRedeemCaptchaHinweis(null);
+    setRedeemCaptchaReset((n) => n + 1);
     setAdresseForm({
       name: gurkenAdresse?.name ?? "",
       strasse: gurkenAdresse?.strasse ?? "",
@@ -364,9 +363,9 @@ function PunkteInhalt({ code = null }: { code?: string | null } = {}) {
       setAdresseFehler("Bitte fülle Name, Straße, PLZ und Ort aus.");
       return;
     }
-    if (captchaPflicht && !captchaToken) {
-      setAdresseFehler("Bitte löse zuerst das Captcha weiter unten.");
-      captchaFehlt();
+    if (captchaAktiv && !redeemCaptchaToken) {
+      setAdresseFehler("Bitte löse zuerst das Captcha.");
+      setRedeemCaptchaHinweis("Bitte zuerst das Captcha lösen, dann bestellen.");
       return;
     }
 
@@ -374,18 +373,20 @@ function PunkteInhalt({ code = null }: { code?: string | null } = {}) {
     setClaimingRedeem(true);
     const result = await claim("einloesen", {
       adresse: adresseForm,
-      ...captchaPayload(captchaToken),
+      ...captchaPayload(redeemCaptchaToken),
     });
     if (result?.ok) {
       await refresh();
       setShowAdresse(false);
       setBestellt(true);
-      setCaptchaPflicht(false);
-      setCaptchaHinweis(null);
+      setRedeemCaptchaToken(null);
+      setRedeemCaptchaHinweis(null);
     } else if (result && !result.ok && result.requiresTurnstile) {
-      captchaFehlt();
+      setRedeemCaptchaToken(null);
+      setRedeemCaptchaReset((n) => n + 1);
+      setRedeemCaptchaHinweis(result.error);
       setAdresseFehler(
-        "Bitte löse zuerst das Captcha weiter unten – es wurden keine Punkte abgezogen.",
+        "Bitte löse zuerst das Captcha – es wurden keine Punkte abgezogen.",
       );
     } else {
       setAdresseFehler(
@@ -513,6 +514,36 @@ function PunkteInhalt({ code = null }: { code?: string | null } = {}) {
                   </label>
                 </div>
 
+                {captchaAktiv && (
+                  <div>
+                    <CaptchaWidget
+                      resetKey={redeemCaptchaReset}
+                      onVerify={(token) => {
+                        setRedeemCaptchaToken(token);
+                        setRedeemCaptchaHinweis(null);
+                        setAdresseFehler(null);
+                      }}
+                      onExpire={() => {
+                        setRedeemCaptchaToken(null);
+                        setRedeemCaptchaHinweis(
+                          "Captcha abgelaufen. Bitte erneut bestätigen.",
+                        );
+                      }}
+                      onError={() => {
+                        setRedeemCaptchaToken(null);
+                        setRedeemCaptchaHinweis(
+                          "Captcha konnte nicht geladen werden. Bitte erneut versuchen.",
+                        );
+                      }}
+                    />
+                    {redeemCaptchaHinweis && (
+                      <p className="mt-2 text-xs text-[#a3ad9a]">
+                        {redeemCaptchaHinweis}
+                      </p>
+                    )}
+                  </div>
+                )}
+
                 {adresseFehler && (
                   <p role="alert" className="text-xs font-semibold text-red-300">
                     {adresseFehler}
@@ -533,6 +564,8 @@ function PunkteInhalt({ code = null }: { code?: string | null } = {}) {
                     onClick={() => {
                       setShowAdresse(false);
                       setAdresseFehler(null);
+                      setRedeemCaptchaToken(null);
+                      setRedeemCaptchaHinweis(null);
                     }}
                     disabled={claimingRedeem}
                     className="min-h-[48px] rounded-lg border border-white/12 px-5 py-3 text-sm font-semibold text-[#a3ad9a] transition-colors hover:text-[#ede8d6] disabled:opacity-50"
@@ -654,27 +687,57 @@ function PunkteInhalt({ code = null }: { code?: string | null } = {}) {
 
       <StreakTeilen streak={streakAktuell} code={code} />
       <VerlosungsBanner />
-      <MeinGlas sammlung={sammlung} punkteGesamt={punkteGesamt} />
+      <MeinGlas punkteGesamt={punkteGesamt} />
 
-      {captchaPflicht && (
-        <div className="mt-4">
-          <CaptchaWidget
-            resetKey={captchaReset}
-            onVerify={(token) => {
-              setCaptchaToken(token);
-              setCaptchaHinweis(null);
-            }}
-            onExpire={() => {
-              setCaptchaToken(null);
-              setCaptchaHinweis("Captcha abgelaufen. Bitte erneut bestätigen.");
-            }}
-            onError={() => {
-              setCaptchaToken(null);
-              setCaptchaHinweis("Captcha konnte nicht geladen werden. Bitte erneut versuchen.");
-            }}
-          />
-          {captchaHinweis && <p className="mt-2 text-xs text-[#a3ad9a]">{captchaHinweis}</p>}
-        </div>
+      {dailyPopupOpen && (
+        <Popup
+          titel="Tages-Bonus abholen"
+          icon={<Gift size={22} weight="fill" className="text-[#c9a86a]" />}
+          onClose={dailyPopupSchliessen}
+          zIndex={60}
+        >
+          <div className="text-center">
+            <p className="text-sm leading-relaxed text-[#a3ad9a]">
+              Löse kurz das Captcha, dann werden{" "}
+              <strong className="text-[#ede8d6]">+{bonusHeute} Punkte</strong>{" "}
+              gutgeschrieben.
+            </p>
+            <div className="mx-auto mt-4 max-w-md text-left">
+              <CaptchaWidget
+                resetKey={dailyCaptchaReset}
+                onVerify={(token) => {
+                  setDailyHinweis(null);
+                  void holeDaily(token);
+                }}
+                onExpire={() =>
+                  setDailyHinweis("Captcha abgelaufen. Bitte erneut bestätigen.")
+                }
+                onError={() =>
+                  setDailyHinweis(
+                    "Captcha konnte nicht geladen werden. Bitte erneut versuchen.",
+                  )
+                }
+              />
+            </div>
+            {claimingDaily ? (
+              <p className="mt-3 text-sm font-semibold text-[#ede8d6]">
+                Wird gutgeschrieben …
+              </p>
+            ) : (
+              dailyHinweis && (
+                <p className="mt-3 text-xs text-[#a3ad9a]">{dailyHinweis}</p>
+              )
+            )}
+            <button
+              type="button"
+              onClick={dailyPopupSchliessen}
+              disabled={claimingDaily}
+              className="mt-4 min-h-[44px] rounded-lg border border-white/12 px-5 py-2.5 text-sm font-semibold text-[#a3ad9a] transition-colors hover:text-[#ede8d6] disabled:opacity-50"
+            >
+              Abbrechen
+            </button>
+          </div>
+        </Popup>
       )}
 
       <div className="mt-4">
